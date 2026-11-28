@@ -39,6 +39,7 @@
       <textarea id="answer" placeholder="כתבו כאן את התשובה"></textarea>
       <button id="sendBtn">שליחה</button>
       <div id="status" class="status muted"></div>
+      <div id="net" class="status err"></div>
     </div>
     <div class="card">
       <div class="muted">מה שלחנו</div>
@@ -47,64 +48,71 @@
   </div>
 </div>
 
-<script src="/socket.io/socket.io.js"></script>
 <script>
-const socket = io({ query: { role: 'team' } });
 const $ = (id) => document.getElementById(id);
 let myTeam = localStorage.getItem('quizchat-team') || '';
+let round = 0, locked = false, sending = false, fails = 0;
 $('teamName').value = myTeam;
 
-function roundText(r) { return r > 0 ? 'חידה ' + r : 'מחכים לחידה הראשונה'; }
-function setLocked(l) {
-  $('sendBtn').disabled = !!l;
-  $('answer').disabled = !!l;
-  $('status').textContent = l ? '🔒 התשובות לחידה הזו נסגרו' : '';
-}
 function hhmmss(t) { return new Date(t).toLocaleTimeString('he-IL'); }
+async function call(url, body, ms) {
+  const ctl = new AbortController(); const timer = setTimeout(() => ctl.abort(), ms || 6000);
+  try {
+    const r = await fetch(url, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body), signal: ctl.signal } : { cache: 'no-store', signal: ctl.signal });
+    return await r.json();
+  } finally { clearTimeout(timer); }
+}
+function show(st) {
+  if (st.round !== round) $('status').textContent = '';
+  round = st.round; locked = st.locked;
+  $('roundLabel').textContent = round > 0 ? 'חידה ' + round : 'מחכים לחידה הראשונה';
+  const closed = locked || round === 0;
+  $('answer').disabled = closed;
+  $('sendBtn').disabled = closed || sending;
+  if (locked && !sending) $('status').textContent = '🔒 התשובות לחידה הזו נסגרו';
+}
+async function poll() {
+  if (!myTeam) return;
+  try { show(await call('/api/state?team=' + encodeURIComponent(myTeam))); fails = 0; $('net').textContent = ''; }
+  catch (e) { if (++fails >= 2) $('net').textContent = '⚠️ אין חיבור לשרת, מנסה שוב...'; }
+}
+function start() {
+  $('teamLabel').textContent = myTeam;
+  $('joinBox').style.display = 'none'; $('playBox').style.display = '';
+  poll();
+}
 
 $('joinBtn').onclick = () => {
-  const name = $('teamName').value.trim();
+  const name = $('teamName').value.replace(/[<>]/g, '').trim().slice(0, 30);
   if (!name) { $('joinErr').textContent = 'צריך שם קבוצה'; return; }
-  socket.emit('join', name);
+  myTeam = name; localStorage.setItem('quizchat-team', name); start();
 };
 $('teamName').addEventListener('keydown', e => { if (e.key === 'Enter') $('joinBtn').click(); });
 
-socket.on('joined', ({ team, round, locked }) => {
-  myTeam = team;
-  localStorage.setItem('quizchat-team', team);
-  $('teamLabel').textContent = team;
-  $('roundLabel').textContent = roundText(round);
-  $('joinBox').style.display = 'none';
-  $('playBox').style.display = '';
-  setLocked(locked);
-});
-socket.on('joinError', (m) => $('joinErr').textContent = m);
-socket.on('round', ({ round, locked }) => { $('roundLabel').textContent = roundText(round); setLocked(locked); });
-socket.on('lockedError', () => setLocked(true));
-
-$('sendBtn').onclick = () => {
+$('sendBtn').onclick = async () => {
   const text = $('answer').value.trim();
-  if (!text) return;
-  socket.emit('answer', text);
-  $('sendBtn').disabled = true;
-  $('status').textContent = 'שולח...';
+  if (!text || sending) return;
+  sending = true; $('sendBtn').disabled = true; $('status').textContent = 'שולח...';
+  const body = { team: myTeam, text, round, cid: Date.now().toString(36) + Math.random().toString(36).slice(2, 8) };
+  let res = null;
+  for (let i = 0; i < 3 && !res; i++) { try { res = await call('/api/answer', body, 8000); } catch (e) {} }
+  sending = false;
+  if (!res) { $('status').textContent = '❌ לא נשלח – אין חיבור. לחצו שוב על שליחה'; $('sendBtn').disabled = false; return; }
+  if (res.ok) {
+    $('answer').value = '';
+    const div = document.createElement('div'); div.className = 'sent';
+    div.textContent = 'חידה ' + res.msg.round + ' · ' + hhmmss(res.msg.t) + ' · ' + res.msg.text;
+    $('sentList').prepend(div);
+  }
+  show(res);
+  $('status').textContent = res.ok ? '✓ נשלח ב-' + hhmmss(res.msg.t) : '⚠️ ' + res.error;
 };
-socket.on('sent', (msg) => {
-  $('answer').value = '';
-  $('sendBtn').disabled = false;
-  $('status').textContent = '✓ נשלח ב-' + hhmmss(msg.t);
-  const div = document.createElement('div');
-  div.className = 'sent';
-  div.textContent = (msg.round ? 'חידה ' + msg.round + ' · ' : '') + hhmmss(msg.t) + ' · ' + msg.text;
-  $('sentList').prepend(div);
-});
 
-// חיבור מחדש (השרת התעורר / התאפס): נכנסים שוב אוטומטית
-socket.on('connect', () => {
-  $('status').textContent = '';
-  if (myTeam && $('playBox').style.display !== 'none') socket.emit('join', myTeam);
-});
-socket.on('disconnect', () => { $('status').textContent = 'החיבור נותק, מתחבר מחדש...'; $('sendBtn').disabled = false; });
+setInterval(poll, 2000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); });
+if (myTeam && sessionStorage.getItem('quizchat-in')) start();
+$('joinBtn').addEventListener('click', () => sessionStorage.setItem('quizchat-in', '1'));
 </script>
 </body>
 </html>

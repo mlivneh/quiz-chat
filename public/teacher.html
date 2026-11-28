@@ -85,7 +85,6 @@
   <button id="closeBoard">סגור</button>
 </div>
 
-<script src="/socket.io/socket.io.js"></script>
 <script>
 const $ = (id) => document.getElementById(id);
 const LS_AWARDS = 'quizchat-awards', LS_MSGS = 'quizchat-msgs';
@@ -154,50 +153,67 @@ window.award = (msgId, pts) => {
 window.unaward = (msgId) => { awards = awards.filter(a => a.msgId !== msgId); save(); render(); };
 window.adjust = (team, pts) => { awards.push({ msgId: null, team, pts, round }); save(); render(); };
 
-function connect(pass) {
-  socket = io({ query: { role: 'teacher', pass } });
-  socket.on('authError', m => { $('loginErr').textContent = m; sessionStorage.removeItem('quizchat-pass'); });
-  socket.on('state', st => {
-    sessionStorage.setItem('quizchat-pass', pass);
-    $('login').style.display = 'none'; $('app').style.display = '';
-    round = st.round; roundStart = st.roundStart; locked = st.locked; teams = st.teams;
-    // השרת התאפס (round=0) אבל אצלנו יש חידון באמצע: מחזירים לשרת את מספר החידה
-    const lastRound = msgs.reduce((r, m) => Math.max(r, m.round), 0);
-    if (round === 0 && lastRound > 0) socket.emit('setRound', lastRound);
-    mergeMsgs(st.messages); render();
-  });
-  socket.on('message', m => { mergeMsgs([m]); render(); });
-  // גיבוי: מושכים מהשרת את כל המצב כל 3 שניות, כך ששום תשובה לא הולכת לאיבוד
-  socket.on('snapshot', st => {
-    const before = msgs.length, key = round + '|' + locked + '|' + teams.length;
-    round = st.round; roundStart = st.roundStart; locked = st.locked; teams = st.teams;
-    mergeMsgs(st.messages);
-    if (msgs.length !== before || key !== round + '|' + locked + '|' + teams.length) render();
-  });
-  socket.on('connect', () => setConn(true));
-  socket.on('disconnect', () => setConn(false));
-  socket.on('teams', t => { teams = t; render(); });
-  socket.on('round', r => { round = r.round; roundStart = r.roundStart; locked = r.locked; render(); });
+let pass = '', fails = 0;
+async function api(path, body) {
+  const ctl = new AbortController(); const timer = setTimeout(() => ctl.abort(), 6000);
+  try {
+    const r = await fetch(path, { method: body ? 'POST' : 'GET', cache: 'no-store', signal: ctl.signal,
+      headers: { 'Content-Type': 'application/json', 'x-pass': pass }, body: body ? JSON.stringify(body) : undefined });
+    const j = await r.json();
+    if (r.status === 401) throw Object.assign(new Error(j.error), { auth: true });
+    return j;
+  } finally { clearTimeout(timer); }
 }
-
 function setConn(ok) {
-  $('conn').textContent = ok ? '● מחובר' : '● מנותק – מתחבר מחדש...';
+  $('conn').textContent = ok ? '● מחובר' : '● אין חיבור לשרת...';
   $('conn').style.color = ok ? '#7CFC9A' : '#ff8080';
 }
-setInterval(() => { if (socket && socket.connected) socket.emit('sync'); }, 3000);
-document.addEventListener('visibilitychange', () => { if (!document.hidden && socket && socket.connected) socket.emit('sync'); });
+function apply(st) {
+  round = st.round; roundStart = st.roundStart; locked = st.locked;
+  if (st.teams) teams = st.teams;
+  if (st.messages) mergeMsgs(st.messages);
+  render();
+}
+async function poll() {
+  if (!pass) return;
+  try {
+    const st = await api('/api/teacher/state');
+    // השרת התאפס (round=0) אבל אצלנו יש חידון באמצע: מחזירים לשרת את מספר החידה
+    const lastRound = msgs.reduce((r, m) => Math.max(r, m.round), 0);
+    if (st.round === 0 && lastRound > 0) { apply(await api('/api/teacher/round', { round: lastRound })); }
+    else apply(st);
+    fails = 0; setConn(true);
+  } catch (e) { if (++fails >= 2) setConn(false); }
+}
+async function act(path, body) { try { apply(await api(path, body)); setConn(true); } catch (e) { setConn(false); } }
 
-$('loginBtn').onclick = () => connect($('pass').value);
+async function login(p) {
+  pass = p;
+  try {
+    const st = await api('/api/teacher/state');
+    sessionStorage.setItem('quizchat-pass', p);
+    $('login').style.display = 'none'; $('app').style.display = '';
+    apply(st); poll();
+  } catch (e) {
+    pass = '';
+    $('loginErr').textContent = e.auth ? 'סיסמה שגויה' : 'אין חיבור לשרת (אולי הוא מתעורר – נסו שוב בעוד דקה)';
+    if (e.auth) sessionStorage.removeItem('quizchat-pass');
+  }
+}
+setInterval(poll, 2000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); });
+
+$('loginBtn').onclick = () => login($('pass').value);
 $('pass').addEventListener('keydown', e => { if (e.key === 'Enter') $('loginBtn').click(); });
-if (sessionStorage.getItem('quizchat-pass')) connect(sessionStorage.getItem('quizchat-pass'));
+if (sessionStorage.getItem('quizchat-pass')) login(sessionStorage.getItem('quizchat-pass'));
 
-$('endBtn').onclick = () => socket.emit('lock', true);
-$('nextBtn').onclick = () => socket.emit('setRound', round + 1);
-$('prevBtn').onclick = () => round > 0 && socket.emit('setRound', round - 1);
+$('endBtn').onclick = () => act('/api/teacher/lock', {});
+$('nextBtn').onclick = () => act('/api/teacher/round', { round: round + 1 });
+$('prevBtn').onclick = () => round > 0 && act('/api/teacher/round', { round: round - 1 });
 $('showAll').onchange = render;
 $('resetBtn').onclick = () => {
   if (!confirm('למחוק את כל התשובות והניקוד ולהתחיל חידון חדש?')) return;
-  awards = []; msgs = []; save(); socket.emit('reset');
+  awards = []; msgs = []; save(); act('/api/teacher/reset', {});
 };
 $('boardBtn').onclick = () => {
   $('boardLines').innerHTML = totals().map(([n, p], i) =>
