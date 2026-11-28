@@ -20,6 +20,9 @@
   th { font-size: 13px; color: #666; }
   td.text { font-size: 18px; white-space: pre-wrap; word-break: break-word; }
   td.team { font-weight: bold; white-space: nowrap; }
+  td.text.hidden { filter: blur(9px); user-select: none; }
+  .end { background: #c0392b; color: #fff; }
+  .end:disabled { background: #6b7c93; color: #dde; cursor: default; }
   td.time { font-family: monospace; color: #555; white-space: nowrap; }
   .pts button { font-size: 13px; padding: 4px 7px; margin: 1px; border: 1px solid #ccc; border-radius: 5px; background: #fafafa; cursor: pointer; }
   .pts button, .score-row button { direction: ltr; unicode-bidi: isolate; }
@@ -51,6 +54,7 @@
   <header>
     <button class="ghost" id="prevBtn">◀</button>
     <div class="round" id="roundLabel">—</div>
+    <button class="end" id="endBtn">סיים ⏹</button>
     <button class="next" id="nextBtn">חידה הבאה ▶</button>
     <span id="teamsLabel" class="muted" style="color:#cfe"></span>
     <span style="flex:1"></span>
@@ -86,7 +90,7 @@ const $ = (id) => document.getElementById(id);
 const LS_AWARDS = 'quizchat-awards', LS_MSGS = 'quizchat-msgs';
 let awards = JSON.parse(localStorage.getItem(LS_AWARDS) || '[]');   // [{msgId, team, pts, round}]
 let msgs = JSON.parse(localStorage.getItem(LS_MSGS) || '[]');       // גיבוי ההודעות
-let round = 0, roundStart = Date.now(), teams = [], socket = null;
+let round = 0, roundStart = Date.now(), locked = false, teams = [], socket = null;
 
 function save() {
   localStorage.setItem(LS_AWARDS, JSON.stringify(awards));
@@ -109,6 +113,8 @@ function elapsed(m) {
 function render() {
   $('roundLabel').textContent = round > 0 ? 'חידה ' + round : 'לפני החידון';
   $('teamsLabel').textContent = teams.length + ' קבוצות מחוברות';
+  $('endBtn').disabled = locked || round === 0;
+  $('endBtn').textContent = locked ? 'הסתיימה ✓' : 'סיים ⏹';
   const all = $('showAll').checked;
   const list = msgs.filter(m => all || m.round === round);
   $('empty').style.display = list.length ? 'none' : '';
@@ -117,7 +123,7 @@ function render() {
     return `<tr class="${got ? 'awarded' : ''}">
       <td>${i + 1}</td>
       <td class="team">${esc(m.team)}${all ? '<div class="muted">חידה ' + m.round + '</div>' : ''}</td>
-      <td class="text">${esc(m.text)}</td>
+      <td class="text${m.round === round && !locked ? ' hidden' : ''}">${esc(m.text)}</td>
       <td class="time">${new Date(m.t).toLocaleTimeString('he-IL')}<div class="muted">+${elapsed(m)}</div></td>
       <td class="pts">
         ${[500, 200, 100].map(p => `<button onclick="award('${m.id}',${p})">+${p}</button>`).join('')}
@@ -153,7 +159,7 @@ function connect(pass) {
   socket.on('state', st => {
     sessionStorage.setItem('quizchat-pass', pass);
     $('login').style.display = 'none'; $('app').style.display = '';
-    round = st.round; roundStart = st.roundStart; teams = st.teams;
+    round = st.round; roundStart = st.roundStart; locked = st.locked; teams = st.teams;
     // השרת התאפס (round=0) אבל אצלנו יש חידון באמצע: מחזירים לשרת את מספר החידה
     const lastRound = msgs.reduce((r, m) => Math.max(r, m.round), 0);
     if (round === 0 && lastRound > 0) socket.emit('setRound', lastRound);
@@ -161,13 +167,14 @@ function connect(pass) {
   });
   socket.on('message', m => { mergeMsgs([m]); render(); });
   socket.on('teams', t => { teams = t; render(); });
-  socket.on('round', r => { round = r.round; roundStart = r.roundStart; render(); });
+  socket.on('round', r => { round = r.round; roundStart = r.roundStart; locked = r.locked; render(); });
 }
 
 $('loginBtn').onclick = () => connect($('pass').value);
 $('pass').addEventListener('keydown', e => { if (e.key === 'Enter') $('loginBtn').click(); });
 if (sessionStorage.getItem('quizchat-pass')) connect(sessionStorage.getItem('quizchat-pass'));
 
+$('endBtn').onclick = () => socket.emit('lock', true);
 $('nextBtn').onclick = () => socket.emit('setRound', round + 1);
 $('prevBtn').onclick = () => round > 0 && socket.emit('setRound', round - 1);
 $('showAll').onchange = render;

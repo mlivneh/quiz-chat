@@ -55,6 +55,11 @@ let myTeam = localStorage.getItem('quizchat-team') || '';
 $('teamName').value = myTeam;
 
 function roundText(r) { return r > 0 ? 'חידה ' + r : 'מחכים לחידה הראשונה'; }
+function setLocked(l) {
+  $('sendBtn').disabled = !!l;
+  $('answer').disabled = !!l;
+  $('status').textContent = l ? '🔒 התשובות לחידה הזו נסגרו' : '';
+}
 function hhmmss(t) { return new Date(t).toLocaleTimeString('he-IL'); }
 
 $('joinBtn').onclick = () => {
@@ -64,16 +69,18 @@ $('joinBtn').onclick = () => {
 };
 $('teamName').addEventListener('keydown', e => { if (e.key === 'Enter') $('joinBtn').click(); });
 
-socket.on('joined', ({ team, round }) => {
+socket.on('joined', ({ team, round, locked }) => {
   myTeam = team;
   localStorage.setItem('quizchat-team', team);
   $('teamLabel').textContent = team;
   $('roundLabel').textContent = roundText(round);
   $('joinBox').style.display = 'none';
   $('playBox').style.display = '';
+  setLocked(locked);
 });
 socket.on('joinError', (m) => $('joinErr').textContent = m);
-socket.on('round', ({ round }) => { $('roundLabel').textContent = roundText(round); $('status').textContent = ''; });
+socket.on('round', ({ round, locked }) => { $('roundLabel').textContent = roundText(round); setLocked(locked); });
+socket.on('lockedError', () => setLocked(true));
 
 $('sendBtn').onclick = () => {
   const text = $('answer').value.trim();
