@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>חידון – מורה</title>
+<style>
+  body { font-family: Arial, sans-serif; margin: 0; background: #f4f1ea; color: #222; }
+  header { background: #1f3b63; color: #fff; padding: 10px 16px; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+  header .round { font-size: 26px; font-weight: bold; min-width: 120px; }
+  header button { font-size: 16px; padding: 8px 14px; border: 0; border-radius: 6px; cursor: pointer; }
+  .next { background: #f0b429; }
+  .ghost { background: #3d5a85; color: #fff; }
+  .danger { background: #8b1e1e; color: #fff; }
+  main { display: grid; grid-template-columns: 1fr 300px; gap: 16px; padding: 16px; }
+  @media (max-width: 800px) { main { grid-template-columns: 1fr; } }
+  .card { background: #fff; border-radius: 10px; padding: 12px; box-shadow: 0 1px 4px rgba(0,0,0,.08); }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { padding: 8px 6px; border-bottom: 1px solid #eee; text-align: right; vertical-align: top; }
+  th { font-size: 13px; color: #666; }
+  td.text { font-size: 18px; white-space: pre-wrap; word-break: break-word; }
+  td.team { font-weight: bold; white-space: nowrap; }
+  td.time { font-family: monospace; color: #555; white-space: nowrap; }
+  .pts button { font-size: 13px; padding: 4px 7px; margin: 1px; border: 1px solid #ccc; border-radius: 5px; background: #fafafa; cursor: pointer; }
+  .pts button, .score-row button { direction: ltr; unicode-bidi: isolate; }
+  .pts .got { font-weight: bold; color: #0a7a2f; margin-left: 4px; }
+  tr.awarded { background: #eef9ee; }
+  .score-row { display: flex; justify-content: space-between; align-items: center; padding: 6px 0; border-bottom: 1px solid #eee; }
+  .score-row b { font-size: 20px; }
+  .score-row button { font-size: 12px; padding: 2px 6px; }
+  .muted { color: #777; font-size: 13px; }
+  #login { max-width: 320px; margin: 80px auto; }
+  #login input, #login button { font-size: 18px; width: 100%; padding: 10px; box-sizing: border-box; margin-top: 8px; }
+  #board { position: fixed; inset: 0; background: #1f3b63; color: #fff; display: none; flex-direction: column; align-items: center; padding-top: 40px; z-index: 10; }
+  #board h1 { font-size: 48px; margin: 0 0 24px; }
+  #board .line { font-size: 40px; width: 70%; display: flex; justify-content: space-between; padding: 8px 0; border-bottom: 1px solid #3d5a85; }
+  #board button { margin-top: 30px; font-size: 18px; padding: 10px 20px; }
+  label.f { font-size: 14px; }
+</style>
+</head>
+<body>
+
+<div id="login" class="card">
+  <h2>כניסת מורה</h2>
+  <input id="pass" type="password" placeholder="סיסמה">
+  <button id="loginBtn">כניסה</button>
+  <div id="loginErr" style="color:#b00020;margin-top:8px"></div>
+</div>
+
+<div id="app" style="display:none">
+  <header>
+    <button class="ghost" id="prevBtn">◀</button>
+    <div class="round" id="roundLabel">—</div>
+    <button class="next" id="nextBtn">חידה הבאה ▶</button>
+    <span id="teamsLabel" class="muted" style="color:#cfe"></span>
+    <span style="flex:1"></span>
+    <label class="f"><input type="checkbox" id="showAll"> כל החידות</label>
+    <button class="ghost" id="boardBtn">טבלת ניקוד</button>
+    <button class="danger" id="resetBtn">איפוס</button>
+  </header>
+  <main>
+    <div class="card">
+      <table>
+        <thead><tr><th>#</th><th>קבוצה</th><th>תשובה</th><th>זמן</th><th>ניקוד</th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+      <div id="empty" class="muted" style="padding:12px">עוד אין תשובות בחידה הזו.</div>
+    </div>
+    <div class="card">
+      <h3 style="margin-top:0">ניקוד</h3>
+      <div id="scores"></div>
+      <div class="muted" style="margin-top:10px">הניקוד נשמר בדפדפן הזה.</div>
+    </div>
+  </main>
+</div>
+
+<div id="board">
+  <h1>🕎 טבלת הניקוד</h1>
+  <div id="boardLines"></div>
+  <button id="closeBoard">סגור</button>
+</div>
+
+<script src="/socket.io/socket.io.js"></script>
+<script>
+const $ = (id) => document.getElementById(id);
+const LS_AWARDS = 'quizchat-awards', LS_MSGS = 'quizchat-msgs';
+let awards = JSON.parse(localStorage.getItem(LS_AWARDS) || '[]');   // [{msgId, team, pts, round}]
+let msgs = JSON.parse(localStorage.getItem(LS_MSGS) || '[]');       // גיבוי ההודעות
+let round = 0, roundStart = Date.now(), teams = [], socket = null;
+
+function save() {
+  localStorage.setItem(LS_AWARDS, JSON.stringify(awards));
+  localStorage.setItem(LS_MSGS, JSON.stringify(msgs.slice(-2000)));
+}
+function mergeMsgs(list) {
+  const seen = new Set(msgs.map(m => m.id));
+  list.forEach(m => { if (!seen.has(m.id)) msgs.push(m); });
+  msgs.sort((a, b) => a.t - b.t);
+  save();
+}
+function esc(s) { return String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+function elapsed(m) {
+  const start = msgs.filter(x => x.round === m.round)[0];
+  const ref = m.round === round ? roundStart : (start ? start.t : m.t);
+  const s = Math.max(0, Math.round((m.t - ref) / 1000));
+  return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+}
+
+function render() {
+  $('roundLabel').textContent = round > 0 ? 'חידה ' + round : 'לפני החידון';
+  $('teamsLabel').textContent = teams.length + ' קבוצות מחוברות';
+  const all = $('showAll').checked;
+  const list = msgs.filter(m => all || m.round === round);
+  $('empty').style.display = list.length ? 'none' : '';
+  $('rows').innerHTML = list.map((m, i) => {
+    const got = awards.filter(a => a.msgId === m.id).reduce((s, a) => s + a.pts, 0);
+    return `<tr class="${got ? 'awarded' : ''}">
+      <td>${i + 1}</td>
+      <td class="team">${esc(m.team)}${all ? '<div class="muted">חידה ' + m.round + '</div>' : ''}</td>
+      <td class="text">${esc(m.text)}</td>
+      <td class="time">${new Date(m.t).toLocaleTimeString('he-IL')}<div class="muted">+${elapsed(m)}</div></td>
+      <td class="pts">
+        ${[500, 200, 100].map(p => `<button onclick="award('${m.id}',${p})">+${p}</button>`).join('')}
+        ${got ? `<span class="got">${got}</span><button onclick="unaward('${m.id}')">בטל</button>` : ''}
+      </td></tr>`;
+  }).join('');
+  renderScores();
+}
+function totals() {
+  const t = {};
+  teams.forEach(n => t[n] = 0);
+  msgs.forEach(m => { if (!(m.team in t)) t[m.team] = 0; });
+  awards.forEach(a => t[a.team] = (t[a.team] || 0) + a.pts);
+  return Object.entries(t).sort((a, b) => b[1] - a[1]);
+}
+function renderScores() {
+  $('scores').innerHTML = totals().map(([n, p]) => `<div class="score-row">
+    <span>${esc(n)}</span>
+    <span><button onclick="adjust('${esc(n).replace(/'/g, "\\'")}',-100)">−100</button>
+    <button onclick="adjust('${esc(n).replace(/'/g, "\\'")}',100)">+100</button> <b>${p}</b></span></div>`).join('')
+    || '<div class="muted">אין עדיין קבוצות.</div>';
+}
+window.award = (msgId, pts) => {
+  const m = msgs.find(x => x.id === msgId); if (!m) return;
+  awards.push({ msgId, team: m.team, pts, round: m.round }); save(); render();
+};
+window.unaward = (msgId) => { awards = awards.filter(a => a.msgId !== msgId); save(); render(); };
+window.adjust = (team, pts) => { awards.push({ msgId: null, team, pts, round }); save(); render(); };
+
+function connect(pass) {
+  socket = io({ query: { role: 'teacher', pass } });
+  socket.on('authError', m => { $('loginErr').textContent = m; sessionStorage.removeItem('quizchat-pass'); });
+  socket.on('state', st => {
+    sessionStorage.setItem('quizchat-pass', pass);
+    $('login').style.display = 'none'; $('app').style.display = '';
+    round = st.round; roundStart = st.roundStart; teams = st.teams;
+    // השרת התאפס (round=0) אבל אצלנו יש חידון באמצע: מחזירים לשרת את מספר החידה
+    const lastRound = msgs.reduce((r, m) => Math.max(r, m.round), 0);
+    if (round === 0 && lastRound > 0) socket.emit('setRound', lastRound);
+    mergeMsgs(st.messages); render();
+  });
+  socket.on('message', m => { mergeMsgs([m]); render(); });
+  socket.on('teams', t => { teams = t; render(); });
+  socket.on('round', r => { round = r.round; roundStart = r.roundStart; render(); });
+}
+
+$('loginBtn').onclick = () => connect($('pass').value);
+$('pass').addEventListener('keydown', e => { if (e.key === 'Enter') $('loginBtn').click(); });
+if (sessionStorage.getItem('quizchat-pass')) connect(sessionStorage.getItem('quizchat-pass'));
+
+$('nextBtn').onclick = () => socket.emit('setRound', round + 1);
+$('prevBtn').onclick = () => round > 0 && socket.emit('setRound', round - 1);
+$('showAll').onchange = render;
+$('resetBtn').onclick = () => {
+  if (!confirm('למחוק את כל התשובות והניקוד ולהתחיל חידון חדש?')) return;
+  awards = []; msgs = []; save(); socket.emit('reset');
+};
+$('boardBtn').onclick = () => {
+  $('boardLines').innerHTML = totals().map(([n, p], i) =>
+    `<div class="line"><span>${i + 1}. ${esc(n)}</span><span>${p}</span></div>`).join('');
+  $('board').style.display = 'flex';
+};
+$('closeBoard').onclick = () => $('board').style.display = 'none';
+</script>
+</body>
+</html>

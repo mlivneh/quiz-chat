@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>חידון – קבוצה</title>
+<style>
+  body { font-family: Arial, sans-serif; margin: 0; background: #f4f1ea; color: #222; }
+  .wrap { max-width: 520px; margin: 0 auto; padding: 16px; }
+  h1 { font-size: 22px; margin: 8px 0 16px; }
+  .card { background: #fff; border-radius: 12px; padding: 16px; box-shadow: 0 1px 4px rgba(0,0,0,.08); margin-bottom: 12px; }
+  input, textarea, button { font-size: 18px; font-family: inherit; }
+  input, textarea { width: 100%; box-sizing: border-box; padding: 10px; border: 1px solid #ccc; border-radius: 8px; }
+  textarea { height: 90px; resize: vertical; }
+  button { margin-top: 10px; width: 100%; padding: 12px; border: 0; border-radius: 8px; background: #1f5fae; color: #fff; cursor: pointer; }
+  button:disabled { background: #999; }
+  .round { font-size: 28px; font-weight: bold; text-align: center; color: #b8860b; }
+  .muted { color: #777; font-size: 14px; }
+  .sent { border-bottom: 1px solid #eee; padding: 6px 0; }
+  .err { color: #b00020; margin-top: 8px; }
+  .status { font-size: 13px; text-align: center; margin-top: 4px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>🕎 חידון חנוכה</h1>
+
+  <div id="joinBox" class="card">
+    <label>שם הקבוצה</label>
+    <input id="teamName" maxlength="30" autocomplete="off">
+    <button id="joinBtn">כניסה</button>
+    <div id="joinErr" class="err"></div>
+  </div>
+
+  <div id="playBox" style="display:none">
+    <div class="card">
+      <div class="muted">קבוצה: <b id="teamLabel"></b></div>
+      <div class="round" id="roundLabel"></div>
+      <textarea id="answer" placeholder="כתבו כאן את התשובה"></textarea>
+      <button id="sendBtn">שליחה</button>
+      <div id="status" class="status muted"></div>
+    </div>
+    <div class="card">
+      <div class="muted">מה שלחנו</div>
+      <div id="sentList"></div>
+    </div>
+  </div>
+</div>
+
+<script src="/socket.io/socket.io.js"></script>
+<script>
+const socket = io({ query: { role: 'team' } });
+const $ = (id) => document.getElementById(id);
+let myTeam = localStorage.getItem('quizchat-team') || '';
+$('teamName').value = myTeam;
+
+function roundText(r) { return r > 0 ? 'חידה ' + r : 'מחכים לחידה הראשונה'; }
+function hhmmss(t) { return new Date(t).toLocaleTimeString('he-IL'); }
+
+$('joinBtn').onclick = () => {
+  const name = $('teamName').value.trim();
+  if (!name) { $('joinErr').textContent = 'צריך שם קבוצה'; return; }
+  socket.emit('join', name);
+};
+$('teamName').addEventListener('keydown', e => { if (e.key === 'Enter') $('joinBtn').click(); });
+
+socket.on('joined', ({ team, round }) => {
+  myTeam = team;
+  localStorage.setItem('quizchat-team', team);
+  $('teamLabel').textContent = team;
+  $('roundLabel').textContent = roundText(round);
+  $('joinBox').style.display = 'none';
+  $('playBox').style.display = '';
+});
+socket.on('joinError', (m) => $('joinErr').textContent = m);
+socket.on('round', ({ round }) => { $('roundLabel').textContent = roundText(round); $('status').textContent = ''; });
+
+$('sendBtn').onclick = () => {
+  const text = $('answer').value.trim();
+  if (!text) return;
+  socket.emit('answer', text);
+  $('sendBtn').disabled = true;
+  $('status').textContent = 'שולח...';
+};
+socket.on('sent', (msg) => {
+  $('answer').value = '';
+  $('sendBtn').disabled = false;
+  $('status').textContent = '✓ נשלח ב-' + hhmmss(msg.t);
+  const div = document.createElement('div');
+  div.className = 'sent';
+  div.textContent = (msg.round ? 'חידה ' + msg.round + ' · ' : '') + hhmmss(msg.t) + ' · ' + msg.text;
+  $('sentList').prepend(div);
+});
+
+// חיבור מחדש (השרת התעורר / התאפס): נכנסים שוב אוטומטית
+socket.on('connect', () => {
+  $('status').textContent = '';
+  if (myTeam && $('playBox').style.display !== 'none') socket.emit('join', myTeam);
+});
+socket.on('disconnect', () => { $('status').textContent = 'החיבור נותק, מתחבר מחדש...'; $('sendBtn').disabled = false; });
+</script>
+</body>
+</html>
