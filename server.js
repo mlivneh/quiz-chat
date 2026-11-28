@@ -21,6 +21,7 @@ const boot = Date.now().toString(36); // מזהים ייחודיים גם אחר
 
 app.use(express.static(__dirname + '/public'));
 app.get('/health', (req, res) => res.send('ok'));
+app.get('/stats', (req, res) => res.json({ round, locked, messages: messages.length, lastMsgRound: messages.length ? messages[messages.length - 1].round : null, teachers: io.sockets.adapter.rooms.get('teachers')?.size || 0, teams: teamList().length, boot }));
 
 io.on('connection', (socket) => {
   const role = socket.handshake.query.role;
@@ -33,6 +34,7 @@ io.on('connection', (socket) => {
     socket.join('teachers');
     socket.emit('state', { round, roundStart, locked, messages, teams: teamList() });
 
+    socket.on('sync', () => socket.emit('snapshot', { round, roundStart, locked, messages, teams: teamList() }));
     socket.on('lock', (v) => {
       locked = !!v;
       io.emit('round', { round, roundStart, locked });

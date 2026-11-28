@@ -57,6 +57,7 @@
     <button class="end" id="endBtn">סיים ⏹</button>
     <button class="next" id="nextBtn">חידה הבאה ▶</button>
     <span id="teamsLabel" class="muted" style="color:#cfe"></span>
+    <span id="conn" style="font-weight:bold"></span>
     <span style="flex:1"></span>
     <label class="f"><input type="checkbox" id="showAll"> כל החידות</label>
     <button class="ghost" id="boardBtn">טבלת ניקוד</button>
@@ -166,9 +167,25 @@ function connect(pass) {
     mergeMsgs(st.messages); render();
   });
   socket.on('message', m => { mergeMsgs([m]); render(); });
+  // גיבוי: מושכים מהשרת את כל המצב כל 3 שניות, כך ששום תשובה לא הולכת לאיבוד
+  socket.on('snapshot', st => {
+    const before = msgs.length, key = round + '|' + locked + '|' + teams.length;
+    round = st.round; roundStart = st.roundStart; locked = st.locked; teams = st.teams;
+    mergeMsgs(st.messages);
+    if (msgs.length !== before || key !== round + '|' + locked + '|' + teams.length) render();
+  });
+  socket.on('connect', () => setConn(true));
+  socket.on('disconnect', () => setConn(false));
   socket.on('teams', t => { teams = t; render(); });
   socket.on('round', r => { round = r.round; roundStart = r.roundStart; locked = r.locked; render(); });
 }
+
+function setConn(ok) {
+  $('conn').textContent = ok ? '● מחובר' : '● מנותק – מתחבר מחדש...';
+  $('conn').style.color = ok ? '#7CFC9A' : '#ff8080';
+}
+setInterval(() => { if (socket && socket.connected) socket.emit('sync'); }, 3000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden && socket && socket.connected) socket.emit('sync'); });
 
 $('loginBtn').onclick = () => connect($('pass').value);
 $('pass').addEventListener('keydown', e => { if (e.key === 'Enter') $('loginBtn').click(); });
