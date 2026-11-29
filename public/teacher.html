@@ -116,7 +116,10 @@ function render() {
   $('endBtn').disabled = locked || round === 0;
   $('endBtn').textContent = locked ? 'הסתיימה ✓' : 'סיים ⏹';
   const all = $('showAll').checked;
-  const list = msgs.filter(m => all || m.round === round);
+  // מכל קבוצה מציגים רק את התשובה האחרונה שלה בכל חידה
+  const last = {};
+  msgs.forEach(m => { last[m.round + '|' + m.team] = m.id; });
+  const list = msgs.filter(m => (all || m.round === round) && last[m.round + '|' + m.team] === m.id);
   $('empty').style.display = list.length ? 'none' : '';
   $('rows').innerHTML = list.map((m, i) => {
     const got = awards.filter(a => a.msgId === m.id).reduce((s, a) => s + a.pts, 0);
