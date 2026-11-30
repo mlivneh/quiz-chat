@@ -129,7 +129,7 @@ function render() {
       <td class="text${m.round === round && !locked ? ' hidden' : ''}">${esc(m.text)}</td>
       <td class="time">${new Date(m.t).toLocaleTimeString('he-IL')}<div class="muted">+${elapsed(m)}</div></td>
       <td class="pts">
-        ${[500, 200, 100].map(p => `<button onclick="award('${m.id}',${p})">+${p}</button>`).join('')}
+        ${[500, 300, 200, 100].map(p => `<button onclick="award('${m.id}',${p})">+${p}</button>`).join('')}
         ${got ? `<span class="got">${got}</span><button onclick="unaward('${m.id}')">בטל</button>` : ''}
       </td></tr>`;
   }).join('');
